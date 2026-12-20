@@ -1,0 +1,11 @@
+# Settings are loaded when the server starts.
+sounds: true
+# Upper bound for groups checked in each reconciliation tick.
+reconcile-period-ticks: 20
+reconcile-groups-per-pass: 100
+# Periodic refresh scans online players only. Other inventories refresh on access.
+refresh-period-ticks: 40
+admin-reach: 6
+# A Mojang textures.minecraft.net texture URL for the decorative lock head.
+# The bundled default is defined in ItemFactory. An empty value uses that default.
+lock-head-texture: ''

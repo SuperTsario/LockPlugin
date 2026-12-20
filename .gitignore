@@ -1,0 +1,21 @@
+# Build artifacts
+target/
+*.class
+*.jar
+# IDE and OS files
+.idea/
+.vscode/
+*.iml
+.project
+.classpath
+.settings/
+.DS_Store
+Thumbs.db
+# Local test servers and plugin data
+run/
+server/
+plugins/
+*.db
+*.db-wal
+*.db-shm
+*.log
