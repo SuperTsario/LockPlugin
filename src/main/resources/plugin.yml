@@ -1,0 +1,17 @@
+name: LockPlugin
+version: '1.0.0'
+main: ru.stfg.lockplugin.LockPlugin
+api-version: '26.3'
+author: STFG Team
+website: https://stfg.ru
+description: Physical locks and keys for roleplay servers.
+softdepend: [WorldEdit]
+commands:
+  lockplugin:
+    description: LockPlugin administration
+    usage: /lockplugin
+    permission: lockplugin.admin
+permissions:
+  lockplugin.admin:
+    description: Admin commands and lock access bypass
+    default: op
