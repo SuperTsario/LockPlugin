@@ -33,6 +33,9 @@ public final class BindingMenu implements Listener {
         if (!items.reusable(original) || original.getAmount() != 1) return;
         AnvilView view = MenuType.ANVIL.create(player, ItemFactory.text(plugin.message("menu"), NamedTextColor.WHITE));
         view.open();
+        // Another plugin may refuse to open the virtual anvil. There is no session
+        // and no fake input item unless the intended view actually opened.
+        if (!view.getTopInventory().equals(player.getOpenInventory().getTopInventory())) return;
         sessions.put(id, new Session(lock.id(), target, slot, original.clone(), view));
         ItemStack prompt = new ItemStack(Material.PAPER);
         ItemMeta meta = prompt.getItemMeta();
@@ -83,7 +86,9 @@ public final class BindingMenu implements Listener {
         LockRecord lock = locks.get(session.lock());
         BlockPos target = session.target();
         var block = BlockGroups.loaded(target);
-        if (!session.original().equals(current) || lock == null || block == null
+        if (!items.reusable(current) || current.getAmount() != 1
+                || !Objects.equals(items.ref(session.original()), items.ref(current))
+                || lock == null || block == null
                 || !player.getWorld().getUID().equals(target.world())
                 || player.getLocation().distanceSquared(block.getLocation().add(.5, .5, .5)) > 36
                 || !locks.bind(player, lock, name)) {

@@ -1,5 +1,5 @@
 name: LockPlugin
-version: '1.0.0'
+version: '1.0.1'
 main: ru.stfg.lockplugin.LockPlugin
 api-version: '26.3'
 author: STFG Team
@@ -13,5 +13,5 @@ commands:
     permission: lockplugin.admin
 permissions:
   lockplugin.admin:
-    description: Admin commands and lock access bypass
+    description: Admin commands and authorized block removal (ordinary interaction still requires a key)
     default: op

@@ -22,13 +22,13 @@ PDC distinguishes items independently of their visible name. Original keys, copi
 
 ### Protection
 
-Paper event handlers limit ordinary interactions, breaking, environmental changes, piston movement, redstone activation and hopper transfers. Locking closes group door/trapdoor blocks and open container screens. Breaking a locked door support requires authorization. Dynamic recipes calculate their output from actual ingredients again at take time, instead of trusting the preview icon.
+Paper event handlers limit ordinary interactions, breaking, environmental changes, piston movement, redstone activation and hopper transfers. Locking closes group door/trapdoor blocks and open container screens. Both independent PlayerInteractEvent results are denied, with a separate InventoryOpenEvent guard. Door physics is not cancelled: both halves are normalized, redstone is guarded independently, and the clicking client receives current block states after denial. Normal demolition is committed only after the actual break is confirmed. Breaking a locked door support requires authorization. Dynamic recipes calculate their output from actual ingredients again at take time, instead of trusting the preview icon.
 
 ### WorldEdit and third-party plugins
 
-WorldEdit remains an administrative tool, with no edit restrictions. There is no direct WorldEdit API dependency: reconciliation checks a bounded set of lock records against loaded blocks without forcing chunk loads. If a block disappears or changes to an incompatible kind, the entire group is removed and keys revoked (no item drops on external edits). Replacing a block with an indistinguishable type and geometry at the same coordinates cannot reliably be detected: use `lock remove` before such an edit and `lock set` after it. Other plugins with direct world or NBT access can bypass Bukkit events.
+WorldEdit remains an administrative tool, with no edit restrictions. There is no direct WorldEdit API dependency: reconciliation checks a bounded set of lock records against loaded blocks without forcing chunk loads. If a missing or incompatible block is observed on two consecutive passes, the entire group is removed and keys revoked (no item drops on external edits). A temporary geometry or support inconsistency does not revoke a lock. The SQLite format is unchanged. Replacing a block with the same material family at the same coordinates cannot reliably be detected: use `lock remove` before such an edit and `lock set` after it. Other plugins with direct world or NBT access can bypass Bukkit events.
 
-Ordinary admin bypass is granted through `lockplugin.admin`. Territory integration is deferred.
+The `lockplugin.admin` permission grants break and command access, not ordinary right-click bypass. Forced container opening grants access to one specific player and view, revoked when the view closes. Territory integration is deferred.
 
 ## Initial-release limitations
 

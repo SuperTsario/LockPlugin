@@ -5,6 +5,7 @@ import org.bukkit.block.*;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.Openable;
+import org.bukkit.block.data.Powerable;
 import org.bukkit.block.data.type.Chest;
 import org.bukkit.block.data.type.Door;
 import org.bukkit.block.data.type.TrapDoor;
@@ -58,7 +59,7 @@ public final class BlockGroups {
             Block other = loaded(pos(bottom.getRelative(side)));
             if (other != null && other.getBlockData() instanceof Door candidate
                     && candidate.getHalf() == Bisected.Half.BOTTOM
-                    && kind(other) != null && baseDoor(bottom).equals(baseDoor(other))
+                    && kind(other) != null
                     && candidate.getFacing() == lower.getFacing() && candidate.getHinge() != lower.getHinge()) {
                 addDoor(other, members, supports);
             }
@@ -104,28 +105,101 @@ public final class BlockGroups {
     }
     public static BlockFace left(BlockFace face) { return right(face).getOppositeFace(); }
 
-    public static void setOpen(Block block, boolean open) {
-        if (block.getBlockData() instanceof Openable data) {
-            if (data instanceof Door door) {
-                Block bottom = door.getHalf() == Bisected.Half.TOP ? block.getRelative(BlockFace.DOWN) : block;
-                for (Block part : List.of(bottom, bottom.getRelative(BlockFace.UP))) {
-                    if (part.getBlockData() instanceof Door state && state.isOpen() != open) {
-                        state.setOpen(open); part.setBlockData(state, false);
-                    }
-                }
-            } else if (data.isOpen() != open) {
-                data.setOpen(open); block.setBlockData(data, false);
-            }
+    /**
+     * The DB contains the full original geometry. Compare its material family separately:
+     * shape/hinge/facing changes and temporary half-state differences must not revoke a key.
+     * This also reads 1.0.0 records without a database migration.
+     */
+    public static boolean sameMaterial(String recorded, String actual) {
+        return recorded != null && actual != null
+                && recorded.split(":", 2)[0].equals(actual.split(":", 2)[0]);
+    }
+
+    /** Vertical door counterpart or physically connected chest half, never an arbitrary neighbor. */
+    public static Block counterpart(Block block) {
+        BlockData data = block.getBlockData();
+        Block other;
+        if (data instanceof Door door) {
+            other = block.getRelative(door.getHalf() == Bisected.Half.TOP ? BlockFace.DOWN : BlockFace.UP);
+            if (!(other.getBlockData() instanceof Door pair) || pair.getHalf() == door.getHalf()) return null;
+        } else if (data instanceof Chest chest) {
+            other = otherChest(block, chest);
+            if (other == null || !(other.getBlockData() instanceof Chest pair)
+                    || pair.getType() == Chest.Type.SINGLE || pair.getType() == chest.getType()
+                    || pair.getFacing() != chest.getFacing()) return null;
+        } else return null;
+        return sameMaterial(kind(block), kind(other)) ? other : null;
+    }
+
+    public static Block doorRoot(Block block) {
+        return block.getBlockData() instanceof Door door && door.getHalf() == Bisected.Half.TOP
+                ? block.getRelative(BlockFace.DOWN) : block;
+    }
+
+    /**
+     * Synchronize both halves from the lower half's geometry. Take both snapshots before
+     * either write, then send each changed block state to the world without physics.
+     * Never disable vanilla physics globally: it normally maintains the pair.
+     */
+    public static boolean setDoor(Block bottom, boolean open, boolean clearPower) {
+        Block top = bottom.getRelative(BlockFace.UP);
+        if (!(bottom.getBlockData() instanceof Door lower) || !(top.getBlockData() instanceof Door upper)
+                || !sameMaterial(kind(bottom), kind(top))) return false;
+        boolean powered = !clearPower && lower.isPowered();
+        boolean lowerChanged = lower.getHalf() != Bisected.Half.BOTTOM || lower.isOpen() != open
+                || lower.isPowered() != powered;
+        boolean upperChanged = upper.getHalf() != Bisected.Half.TOP || upper.isOpen() != open
+                || upper.isPowered() != powered || upper.getFacing() != lower.getFacing()
+                || upper.getHinge() != lower.getHinge();
+        lower.setHalf(Bisected.Half.BOTTOM);
+        upper.setHalf(Bisected.Half.TOP);
+        upper.setFacing(lower.getFacing());
+        upper.setHinge(lower.getHinge());
+        lower.setOpen(open);
+        upper.setOpen(open);
+        lower.setPowered(powered);
+        upper.setPowered(powered);
+        if (lowerChanged) bottom.setBlockData(lower, false);
+        if (upperChanged) top.setBlockData(upper, false);
+        return true;
+    }
+
+    /** Caller may pass either door half. Trapdoors are one-block openables. */
+    public static boolean setOpen(Block block, boolean open, boolean clearPower) {
+        if (block.getBlockData() instanceof Door) return setDoor(doorRoot(block), open, clearPower);
+        if (!(block.getBlockData() instanceof Openable data)) return false;
+        boolean changed = data.isOpen() != open;
+        data.setOpen(open);
+        if (clearPower && data instanceof Powerable power && power.isPowered()) {
+            power.setPowered(false);
+            changed = true;
         }
+        if (changed) block.setBlockData(data, false);
+        return true;
     }
 
     public static Set<BlockPos> inventoryPositions(Inventory inventory) {
         Set<BlockPos> result = new HashSet<>();
-        if (inventory.getHolder(false) instanceof DoubleChest doubleChest) {
-            if (doubleChest.getLeftSide(false) instanceof BlockState left) result.add(pos(left.getBlock()));
-            if (doubleChest.getRightSide(false) instanceof BlockState right) result.add(pos(right.getBlock()));
-        } else if (inventory.getHolder(false) instanceof BlockState state && state.isPlaced()) {
-            result.add(pos(state.getBlock()));
+        var holder = inventory.getHolder(false);
+        if (holder instanceof DoubleChest doubleChest) {
+            if (doubleChest.getLeftSide(false) instanceof BlockState left && left.isPlaced()) result.add(pos(left.getBlock()));
+            if (doubleChest.getRightSide(false) instanceof BlockState right && right.isPlaced()) result.add(pos(right.getBlock()));
+        } else if (holder instanceof BlockState state && state.isPlaced()) {
+            // Hopper/furnace/etc. holders cannot themselves have LockPlugin locks.
+            if (holder instanceof org.bukkit.block.Chest || holder instanceof Barrel || holder instanceof ShulkerBox) {
+                result.add(pos(state.getBlock()));
+            }
+            return result;
+        }
+        // Some custom/Paper container wrappers expose a location but not a BlockState holder.
+        if (result.isEmpty() && switch (inventory.getType()) {
+            case CHEST, BARREL, SHULKER_BOX -> true;
+            default -> false;
+        }) {
+            Location location = inventory.getLocation();
+            if (location != null && location.getWorld() != null) {
+                result.add(new BlockPos(location.getWorld().getUID(), location.getBlockX(), location.getBlockY(), location.getBlockZ()));
+            }
         }
         return result;
     }

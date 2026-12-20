@@ -5,7 +5,7 @@
 **Physical locks and keys for Minecraft roleplay servers.**  
 Developed for [STFG Team](https://stfg.ru) · Paper 26.3 · Java 25
 
-![Version](https://img.shields.io/badge/version-1.0.0-informational)
+![Version](https://img.shields.io/badge/version-1.0.1-informational)
 ![Paper](https://img.shields.io/badge/Paper-26.3-lightgrey)
 ![Java](https://img.shields.io/badge/Java-25-orange)
 
@@ -35,7 +35,7 @@ LockPlugin adds lockable doors, chests and other blocks without client mods or r
 
 In game, right-click a supported block with a lock, then right-click with a blank key and enter a name in the anvil screen. Right-click once more with the bound key to lock the block.
 
-> **1.0.0 status:** initial test release. Run the [acceptance checklist](docs/en/testing.md) before deploying to a live server. Third-party compatibility, duplication resistance and visuals need in-game testing.
+> **1.0.1 status:** protection and door fix; test release. Run the [acceptance checklist](docs/en/testing.md) before deploying to a live server. Third-party compatibility, duplication resistance and visuals need in-game testing.
 
 ## Documentation
 
@@ -49,6 +49,9 @@ In game, right-click a supported block with a lock, then right-click with a blan
 | [Configuration](docs/en/configuration.md) | Settings, logs and data |
 | [Architecture](docs/en/architecture.md) | Implementation and limitations |
 | [Testing](docs/en/testing.md) | Automated and manual acceptance tests |
+
+
+[Changelog](CHANGELOG_EN.md)
 
 ## Development
 

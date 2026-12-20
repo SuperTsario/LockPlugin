@@ -3,12 +3,14 @@ package ru.stfg.lockplugin.gameplay;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.type.Chest;
+import org.bukkit.block.data.Openable;
 import org.bukkit.entity.Player;
 import org.bukkit.event.*;
 import org.bukkit.event.block.*;
 import org.bukkit.event.entity.*;
 import org.bukkit.event.inventory.*;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.*;
 import ru.stfg.lockplugin.LockPlugin;
 import ru.stfg.lockplugin.item.ItemFactory;
@@ -28,6 +30,12 @@ public final class ProtectionListener implements Listener {
         this.plugin = plugin; this.store = store; this.items = items; this.locks = locks; this.menu = menu;
     }
 
+    /** The two independent interaction results must both be denied. */
+    private static void cancelInteraction(PlayerInteractEvent event) {
+        event.setUseInteractedBlock(Event.Result.DENY);
+        event.setUseItemInHand(Event.Result.DENY);
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST)
     public void interact(PlayerInteractEvent event) {
         if (event.getAction() != Action.RIGHT_CLICK_BLOCK || event.getClickedBlock() == null) return;
@@ -36,23 +44,34 @@ public final class ProtectionListener implements Listener {
         ItemStack held = event.getItem();
         ItemFactory.Kind kind = items.kind(held);
         boolean main = event.getHand() == EquipmentSlot.HAND;
-        if (!main && (kind != null || items.kind(player.getInventory().getItemInMainHand()) != null)) {
-            event.setCancelled(true); return;
-        }
-        if (event.useInteractedBlock() == Event.Result.DENY) return;
         LockRecord lock = locks.at(block);
+
+        // A second hand must never execute a key action or open the block immediately
+        // after a main-hand key action releases the lock.
+        if (!main && (kind != null || items.kind(player.getInventory().getItemInMainHand()) != null)) {
+            cancelInteraction(event);
+            locks.resync(player, lock);
+            return;
+        }
+
+        // Do this even if Paper or another plugin already denied the block half of
+        // this event: the held item can have an independent ALLOW result.
         if (kind == null) {
             if (lock != null && lock.locked()) {
-                if (!locks.isAdmin(player)) {
-                    event.setCancelled(true);
-                    if (main) locks.deny(player, lock, "interact");
-                } else if (main) locks.log("ADMIN_BYPASS", player.getName(), lock, "interact");
+                cancelInteraction(event);
+                locks.resync(player, lock);
+                if (main) locks.deny(player, lock, "interact");
             }
             return;
         }
-        // Never let custom trial keys enter a vanilla vault or let a head become a block.
-        event.setCancelled(true);
-        if (!main || player.getGameMode() == GameMode.SPECTATOR) return;
+
+        // Consume plugin-item interactions, not the vanilla block/item interaction.
+        // Respect existing denials from world protection or spectator mode.
+        boolean previouslyDenied = event.useInteractedBlock() == Event.Result.DENY
+                || event.useItemInHand() == Event.Result.DENY;
+        cancelInteraction(event);
+        locks.resync(player, lock);
+        if (previouslyDenied || !main || player.getGameMode() == GameMode.SPECTATOR) return;
         if (block.getType() == Material.VAULT) { locks.tell(player, "no-vault", false); return; }
         if (kind == ItemFactory.Kind.LOCK) {
             if (lock != null) { locks.tell(player, "already", false); return; }
@@ -75,16 +94,14 @@ public final class ProtectionListener implements Listener {
         }
         if (lock.binding() == null) { locks.tell(player, "unbound", false); return; }
         if (!items.opens(held, lock)) {
-            locks.tell(player, "wrong-key", false);
-            locks.sound(player, Sound.BLOCK_IRON_TRAPDOOR_CLOSE);
-            locks.log("WRONG_KEY", player.getName(), lock, "kind=" + kind);
+            locks.wrongKey(player, lock, kind);
             return;
         }
         boolean next = !lock.locked();
         String action = kind == ItemFactory.Kind.MASTER ? "MASTER_KEY_USE" : next ? "LOCK_CLOSE" : "LOCK_OPEN";
         if (locks.setLocked(lock, next, player.getName(), action)) {
-            locks.tell(player, next ? "locked" : "unlocked", true);
-            locks.sound(player, next ? Sound.BLOCK_IRON_DOOR_CLOSE : Sound.BLOCK_IRON_DOOR_OPEN);
+            locks.resync(player, locks.get(lock.id()));
+            locks.toggled(player, next);
         } else locks.tell(player, "error", false);
     }
 
@@ -99,21 +116,43 @@ public final class ProtectionListener implements Listener {
         }
     }
 
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void breakAllowed(BlockBreakEvent event) {
-        // Commit only after ordinary protection callbacks have had a chance to cancel.
-        List<LockRecord> affected = locks.affected(event.getBlock());
-        if (affected.stream().anyMatch(record -> !locks.mayBreak(event.getPlayer(), record))) {
-            event.setCancelled(true);
-            return;
-        }
-        for (LockRecord record : affected) {
-            if (!locks.remove(record, event.getPlayer().getName(), "LOCK_BREAK",
-                    event.getBlock().getLocation().add(.5, .5, .5))) {
-                // Fail closed on a storage error instead of leaving phantom protection.
-                event.setCancelled(true); return;
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void damage(BlockDamageEvent event) {
+        for (LockRecord lock : locks.affected(event.getBlock())) {
+            if (!locks.mayBreak(event.getPlayer(), lock)) {
+                event.setCancelled(true);
+                locks.resync(event.getPlayer(), lock);
+                return;
             }
         }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void breakAllowed(BlockBreakEvent event) {
+        // Do not mutate the world or cancel a MONITOR event. A different plugin may
+        // still prevent the break. Verify actual disappearance on the next tick.
+        List<LockRecord> affected = locks.affected(event.getBlock());
+        if (affected.isEmpty() || affected.stream().anyMatch(record -> !locks.mayBreak(event.getPlayer(), record))) return;
+        confirmRemoval(event.getBlock(), affected, event.getPlayer().getName(), "LOCK_BREAK");
+    }
+
+    private void confirmRemoval(Block block, List<LockRecord> affected, String actor, String action) {
+        if (affected.isEmpty()) return;
+        BlockPos position = BlockGroups.pos(block);
+        Material previous = block.getType();
+        Location drop = block.getLocation().add(.5, .5, .5);
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            Block actual = BlockGroups.loaded(position);
+            if (actual == null) return;
+            for (LockRecord old : affected) {
+                LockRecord current = locks.get(old.id());
+                if (current == null) continue;
+                // The event was for a real block break, not a visual state change.
+                if (actual.getType() != previous || !locks.valid(current)) {
+                    locks.remove(current, actor, action, drop);
+                }
+            }
+        });
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -144,16 +183,27 @@ public final class ProtectionListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void redstone(BlockRedstoneEvent event) {
-        LockRecord lock = store.at(BlockGroups.pos(event.getBlock()));
-        if (lock != null && lock.locked()) event.setNewCurrent(0);
+        LockRecord lock = locks.at(event.getBlock());
+        if (lock != null && lock.locked() && event.getBlock().getBlockData() instanceof Openable) {
+            event.setNewCurrent(0);
+            locks.queuePhysics(event.getBlock());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void physics(BlockPhysicsEvent event) {
+        // Never cancel door physics. Neighbor/half updates are needed for vanilla
+        // consistency. A bounded, deduplicated follow-up repairs unexpected changes.
+        locks.queuePhysics(event.getBlock());
+        locks.queuePhysics(event.getSourceBlock());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void physics(BlockPhysicsEvent event) {
-        LockRecord lock = store.at(BlockGroups.pos(event.getBlock()));
-        if (lock != null && lock.locked()
-                && event.getBlock().getBlockData() instanceof org.bukkit.block.data.Openable) {
+    public void entityInteract(EntityInteractEvent event) {
+        LockRecord lock = locks.at(event.getBlock());
+        if (lock != null && lock.locked()) {
             event.setCancelled(true);
+            locks.queuePhysics(event.getBlock());
         }
     }
 
@@ -162,9 +212,8 @@ public final class ProtectionListener implements Listener {
     }
 
     private void removeUnlocked(Block block, String action) {
-        for (LockRecord lock : locks.affected(block)) if (!lock.locked()) {
-            locks.remove(lock, "environment", action, block.getLocation().add(.5, .5, .5));
-        }
+        List<LockRecord> unlocked = locks.affected(block).stream().filter(lock -> !lock.locked()).toList();
+        confirmRemoval(block, unlocked, "environment", action);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -190,7 +239,10 @@ public final class ProtectionListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void entityChange(EntityChangeBlockEvent event) {
         if (protectedFromEnvironment(event.getBlock())) event.setCancelled(true);
-        else if (event.getTo() != event.getBlock().getType()) removeUnlocked(event.getBlock(), "LOCK_ENTITY_CHANGE");
+    }
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void entityRemoval(EntityChangeBlockEvent event) {
+        if (event.getTo() != event.getBlock().getType()) removeUnlocked(event.getBlock(), "LOCK_ENTITY_CHANGE");
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -203,17 +255,22 @@ public final class ProtectionListener implements Listener {
         if (protectedFromEnvironment(event.getToBlock())) event.setCancelled(true);
     }
 
+    private boolean immovable(Block block) {
+        BlockPos pos = BlockGroups.pos(block);
+        return locks.at(block) != null || !store.supporting(pos).isEmpty();
+    }
+
     private boolean piston(List<Block> blocks, org.bukkit.block.BlockFace direction) {
         for (Block block : blocks) {
-            if (store.at(BlockGroups.pos(block)) != null || !store.supporting(BlockGroups.pos(block)).isEmpty()
-                    || store.at(BlockGroups.pos(block.getRelative(direction))) != null) return true;
+            if (immovable(block) || immovable(block.getRelative(direction))) return true;
         }
         return false;
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void extend(BlockPistonExtendEvent event) {
-        if (piston(event.getBlocks(), event.getDirection())) event.setCancelled(true);
+        if (immovable(event.getBlock().getRelative(event.getDirection()))
+                || piston(event.getBlocks(), event.getDirection())) event.setCancelled(true);
     }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void retract(BlockPistonRetractEvent event) {
@@ -222,24 +279,36 @@ public final class ProtectionListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void inventoryOpen(InventoryOpenEvent event) {
-        if (event.getPlayer() instanceof Player player && locks.inventoryLocked(event.getInventory()) && !locks.isAdmin(player)) {
-            event.setCancelled(true); locks.tell(player, "denied", false);
+        if (event.getPlayer() instanceof Player player && !locks.mayOpenInventory(player, event.getInventory())) {
+            event.setCancelled(true);
+            locks.tell(player, "denied", false);
         }
     }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void move(InventoryMoveItemEvent event) {
         if (locks.inventoryLocked(event.getSource()) || locks.inventoryLocked(event.getDestination())) event.setCancelled(true);
     }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void inventoryClick(InventoryClickEvent event) {
-        if (event.getWhoClicked() instanceof Player player && !locks.isAdmin(player)
-                && locks.inventoryLocked(event.getView().getTopInventory())) {
+        if (event.getWhoClicked() instanceof Player player && !locks.mayUseInventory(player, event.getView())) {
             event.setCancelled(true);
         }
     }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void drag(InventoryDragEvent event) {
-        if (event.getWhoClicked() instanceof Player player && !locks.isAdmin(player)
-                && locks.inventoryLocked(event.getView().getTopInventory())) event.setCancelled(true);
+        if (event.getWhoClicked() instanceof Player player && !locks.mayUseInventory(player, event.getView())) {
+            event.setCancelled(true);
+        }
     }
+
+    @EventHandler
+    public void close(InventoryCloseEvent event) {
+        if (event.getPlayer() instanceof Player player) locks.closeInventory(player, event.getView());
+    }
+
+    @EventHandler
+    public void quit(PlayerQuitEvent event) { locks.playerQuit(event.getPlayer()); }
 }

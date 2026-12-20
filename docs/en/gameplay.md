@@ -26,7 +26,7 @@ Plugin items are used in the main hand. The offhand does not run special actions
 
 ## Removal and revocation
 
-Any player with normal build access may break an unlocked block. A locked block may be broken by its owner or an administrator. Ownership does not grant ordinary opening without a key, but it lets the owner recover from losing all keys by removing the lock. Supporting blocks beneath locked doors are protected too.
+Any player with normal build access may break an unlocked block. A locked block may be broken by its owner or an administrator. Ownership does not grant ordinary opening without a key, but it lets the owner recover from losing all keys by removing the lock. OP status does not bypass right-click protection either; intentional access uses a command or master key. Supporting blocks beneath locked doors are protected too.
 
 Breaking a group member normally drops one blank lock and releases the remaining members. All previous keys become invalid. A stale original can be rebound; a stale copy is red and cannot be rebound or added to a ring, but may be smelted. Stale entries already in a ring remain red until the ring is disassembled.
 

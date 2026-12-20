@@ -22,6 +22,6 @@ The root command is `/lockplugin`, with no aliases. All subcommands require `loc
 
 After `key remove` or `lock set`, anyone may bind the first key; that player becomes the owner of the pair. For ordinary lock installation, the installer has exclusive binding rights.
 
-`key get` intentionally creates an extra original that can be copied; it is an administrative exception. `open` allows physical opening without removing the lock; for a double door it opens only the targeted door.
+`key get` intentionally creates an extra original that can be copied; it is an administrative exception. `open` allows physical opening without removing the lock; for a double door it opens only the targeted door. A locked container is accessible to the admin only in the view opened by that command; closing the view revokes the grant. A force-opened door remains physically open until re-locking, a state change or restart.
 
 The console can run `logs`. Give commands return the item to the administrator's inventory; overflow drops nearby.

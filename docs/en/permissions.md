@@ -2,7 +2,7 @@
 
 # Access and permissions
 
-The single administrator permission is `lockplugin.admin` (default: OP). It grants commands, ordinary access to locked blocks and permission to break them.
+The single administrator permission is `lockplugin.admin` (default: OP). It grants commands and permission to break locked blocks. Since 1.0.1, ordinary right-click requires a key even for OP: use `/lockplugin open`, `unlock`, or a master key for deliberate bypass.
 
 | Action | Ordinary player | Owner | Admin |
 |---|:---:|:---:|:---:|
@@ -10,7 +10,8 @@ The single administrator permission is `lockplugin.admin` (default: OP). It gran
 | Bind a private unbound lock | No | Yes | Only if owner |
 | Bind a public unbound lock | Yes | Yes | Yes |
 | Use a matching key or master key | Yes | Yes | Yes |
-| Interact with a locked block without a key | No | No | Yes |
+| Ordinary right-click on a locked block without a key | No | No | No |
+| Force open using a command | No | No | Yes |
 | Break an unlocked block | Yes | Yes | Yes |
 | Break a locked block or its door support | No | Yes | Yes |
 

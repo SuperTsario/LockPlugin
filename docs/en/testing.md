@@ -4,6 +4,8 @@
 
 `mvn test` runs the model and SQLite tests. They cover ownership, single binding, UUID revocation on reset, rejection of locking an unbound lock, ring capacity and uniqueness, and loading/removing records across restarts.
 
+1.0.1 adds regression tests using mocked Paper objects: both interaction channels, hands, OP and owner, matching/wrong keys, inventory opening, scoped admin views, door synchronization, redstone and non-destructive lock lookup. These tests do not replace a real Paper server.
+
 The gameplay checks below require a real Paper 26.3 server and two non-operator players plus a separate admin. This checklist is not automatically marked as passed.
 
 | Check | Expected result |
@@ -26,6 +28,8 @@ The gameplay checks below require a real Paper 26.3 server and two non-operator 
 | Redstone/buttons/levers, pistons, TNT, fire, door support | Locked group survives; owner/admin can remove it |
 | Removal by breaking part of a double block | Exactly one blank lock; entire group released |
 | Restart, chunk boundary, offline player, ender chest | Bindings persist; stale visuals refresh on access |
+| OP right-clicks a locked chest and either door half with an empty hand | Denied; `open` allows only the targeted view or physical door |
+| Repeated denied right-clicks on both sides, with/without an item and after relog | Both door halves keep the same state and stay closed |
 | All admin commands and a stolen master key | Commands restricted; physical master works for its holder |
 | WorldEdit changes | Admin editing is unrestricted; removed/incompatible groups reconciled |
 | Audit | Significant actions appear in daily log and `logs` |

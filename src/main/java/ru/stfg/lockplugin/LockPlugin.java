@@ -54,6 +54,7 @@ public final class LockPlugin extends JavaPlugin {
             int reconcile = Math.max(1, getConfig().getInt("reconcile-period-ticks", 20));
             int update = Math.max(1, getConfig().getInt("refresh-period-ticks", 40));
             Bukkit.getScheduler().runTaskTimer(this, service::reconcile, reconcile, reconcile);
+            Bukkit.getScheduler().runTaskTimer(this, service::flushRepairs, 1, 1);
             Bukkit.getScheduler().runTaskTimer(this, refresh::online, update, update);
             getLogger().info("LockPlugin enabled — " + store.all().size() + " installed locks.");
         } catch (Exception ex) {

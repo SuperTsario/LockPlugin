@@ -2,8 +2,6 @@ package ru.stfg.lockplugin.command;
 
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.block.Block;
-import org.bukkit.block.Container;
-import org.bukkit.block.data.Openable;
 import org.bukkit.command.*;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -67,9 +65,9 @@ public final class AdminCommand implements CommandExecutor, TabCompleter {
 
         if (sub.equals("open")) {
             if (BlockGroups.kind(block) == null) { send(sender, "Неподдерживаемый блок", false); return true; }
-            if (block.getBlockData() instanceof Openable) BlockGroups.setOpen(block, true);
-            else if (block.getState(false) instanceof Container container) player.openInventory(container.getInventory());
-            else { send(sender, "Этот блок нельзя открыть", false); return true; }
+            if (!locks.openAdmin(player, block, lock)) {
+                send(sender, "Не удалось открыть блок", false); return true;
+            }
             if (lock != null) locks.log("ADMIN_OPEN", player.getName(), lock, "physical=true");
             else audit.log("ADMIN_OPEN", player.getName(), "block=" + block.getLocation());
             send(sender, "Блок открыт (состояние замка не изменено)", true); return true;
